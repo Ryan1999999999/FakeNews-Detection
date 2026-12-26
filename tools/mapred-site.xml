@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<configuration>
+  <!-- Pas de YARN : les jobs MapReduce de Pig et Sqoop tournent en local,
+       mais lisent et écrivent bien dans HDFS. -->
+  <property>
+    <name>mapreduce.framework.name</name>
+    <value>local</value>
+  </property>
+</configuration>

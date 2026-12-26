@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+
+# Fichiers générés (journaux Pig, classe Java générée par Sqoop)
+work/*.log
+work/liar.java
+
+# Données LIAR : usage recherche uniquement, à télécharger (voir README)
+# https://sites.cs.ucsb.edu/~william/data/liar_dataset.zip
+data/liar.tsv
+data/liar/
+
+# Windows et éditeurs
+Thumbs.db
+.vscode/
+.idea/

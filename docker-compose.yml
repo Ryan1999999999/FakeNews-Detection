@@ -1,0 +1,118 @@
+services:
+  # ---------- Source relationnelle (Sqoop importera depuis ici) ----------
+  mysql:
+    image: mysql:5.7
+    platform: linux/amd64
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: news
+    command: --local-infile=1 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    ports: ["3306:3306"]
+    volumes:
+      - ./data:/data
+
+  # ---------- HDFS ----------
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop2.7.4-java8
+    environment:
+      CLUSTER_NAME: news
+    env_file: ./hadoop-hive.env
+    ports: ["9870:50070", "8020:8020"]
+    volumes:
+      - namenode:/hadoop/dfs/name
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop2.7.4-java8
+    env_file: ./hadoop-hive.env
+    environment:
+      SERVICE_PRECONDITION: "namenode:50070"
+    depends_on: [namenode]
+    volumes:
+      - datanode:/hadoop/dfs/data
+
+  # ---------- Hive (metastore PostgreSQL + metastore + HiveServer2) ----------
+  hive-metastore-postgresql:
+    image: bde2020/hive-metastore-postgresql:2.3.0
+
+  hive-metastore:
+    image: bde2020/hive:2.3.2-postgresql-metastore
+    env_file: ./hadoop-hive.env
+    command: /opt/hive/bin/hive --service metastore
+    environment:
+      SERVICE_PRECONDITION: "namenode:50070 datanode:50075 hive-metastore-postgresql:5432"
+    depends_on: [namenode, datanode, hive-metastore-postgresql]
+    ports: ["9083:9083"]
+
+  hive-server:
+    image: bde2020/hive:2.3.2-postgresql-metastore
+    env_file: ./hadoop-hive.env
+    environment:
+      HIVE_CORE_CONF_javax_jdo_option_ConnectionURL: "jdbc:postgresql://hive-metastore/metastore"
+      SERVICE_PRECONDITION: "hive-metastore:9083"
+    depends_on: [hive-metastore]
+    ports: ["10000:10000"]
+    volumes:
+      - ./data:/data
+
+  # ---------- Kafka (mode KRaft, un seul noeud) ----------
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    ports: ["9092:9092"]
+
+  # ---------- Conteneur Pig + Sqoop (clients Hadoop) ----------
+  tools:
+    build: ./tools
+    depends_on: [namenode, datanode, mysql]
+    volumes:
+      - ./data:/data
+      - ./work:/work
+
+  # ---------- Conteneur Spark + modèles Hugging Face ----------
+  spark:
+    build: ./spark
+    depends_on: [namenode, datanode, kafka, hive-metastore]
+    command: sleep infinity
+    user: root
+    volumes:
+      - ./data:/data
+      - ./work:/work
+      - hfcache:/root/.cache/huggingface
+    environment:
+      HF_HOME: /root/.cache/huggingface
+
+  # ---------- Interface de demonstration (Streamlit) ----------
+  dashboard:
+    build: ./dashboard
+    depends_on: [hive-server, kafka]
+    ports: ["8501:8501"]
+    volumes:
+      - ./dashboard:/app
+
+  # ---------- Producteur Bluesky : flux reel Jetstream -> Kafka ----------
+  # Ne demarre pas avec "docker compose up -d" : lancer avec  --profile bluesky
+  bluesky:
+    build: ./bluesky
+    profiles: ["bluesky"]
+    depends_on: [kafka]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC: bluesky
+      LANG_FILTER: en
+      KEYWORDS: "election,vote,voting,ballot,trump,harris,biden,congress,senate,democrat,republican,president,campaign"
+      MAX_PER_SEC: "1"
+
+volumes:
+  namenode:
+  datanode:
+  hfcache:
